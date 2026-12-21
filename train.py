@@ -68,6 +68,8 @@ def extend_cfg(cfg):
     Add new config variables for CHAS framework.
     """
     cfg.TRAINER.CHAS = CN()
+    cfg.TRAINER.CHAS.CAP_MODE = "conditional"  # conditional | none | learned | legacy | pre_attention
+    cfg.TRAINER.CHAS.COMPILE = False
     cfg.TRAINER.CHAS.ALPHA = 0.7
     cfg.TRAINER.CHAS.BETA = 0.9
     cfg.TRAINER.CHAS.REG_WEIGHT = 1.0

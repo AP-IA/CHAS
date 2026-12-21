@@ -152,6 +152,8 @@ class ResidualAttentionBlock(nn.Module):
         self.ln_2 = LayerNorm(d_model)
         self.attn_mask = attn_mask
 
+        self.cap_mode = design_details.get("cap_mode", "conditional")
+        self.carry_prompts = self.cap_mode in {"conditional", "learned", "none"}
         self.layer = layer_index + 1
         self.prompt_layers = design_details.get("prompt_layers", design_details.get("rep_tokens_layers", []))
         self.num_prompt_tokens = design_details.get("num_prompt_tokens", design_details.get("n_rep_tokens", 0))
@@ -168,28 +170,47 @@ class ResidualAttentionBlock(nn.Module):
             cap_bias = cap_bias.to(dtype=x.dtype, device=x.device)
             seq_len = x.shape[0]
             full_bias = torch.zeros(seq_len, seq_len, device=x.device, dtype=x.dtype)
-            start = 1
-            end = 1 + self.num_prompt_tokens
+            start = self._prompt_start(seq_len)
+            end = start + self.num_prompt_tokens
             full_bias[start:end, start:end] = cap_bias
             attn_mask = full_bias if attn_mask is None else attn_mask + full_bias
 
         return self.attn(x, x, x, need_weights=False, attn_mask=attn_mask)[0]
 
-    def _insert_prompt_tokens(self, x, prompt_tokens, prompt_cursor):
+    def _prompt_start(self, total_length):
+        # Eq. (7): [CLS, patches, prompts]. Text keeps [SOS, prompts, ..., EOT].
+        if self.carry_prompts and not self.text_layer:
+            return total_length - self.num_prompt_tokens
+        return 1
+
+    def _refine_prompt(self, prompt, bias):
+        # Deep prompts are replaced at the next layer. Let CLS/EOT read the
+        # biased outputs in this layer, reusing frozen attention before insertion.
+        # Prompts are task-level, so this runs only once per layer per batch.
+        q = self.ln_1(prompt.unsqueeze(1))
+        mask = None if bias is None else bias.to(q)
+        if self.text_layer:
+            causal = q.new_full((len(prompt), len(prompt)), float("-inf")).triu_(1)
+            mask = causal if mask is None else causal + mask
+        delta = self.attn(q, q, q, attn_mask=mask, need_weights=False)[0]
+        return prompt + delta.squeeze(1).to(prompt)
+
+    def _insert_prompt_tokens(self, x, prompt_tokens, prompt_cursor, cap_bias):
         if self.layer not in self.prompt_layers:
             return x, prompt_cursor
 
         layer_prompt = prompt_tokens[prompt_cursor]
+        if self.cap_mode == "pre_attention":
+            layer_prompt = self._refine_prompt(layer_prompt, cap_bias)
         layer_prompt = layer_prompt.expand(x.shape[1], -1, -1).permute(1, 0, 2)
 
-        if prompt_cursor == 0:
-            prefix = x[:1]
-            suffix = x[1:]
-        else:
-            prefix = x[:1]
-            suffix = x[1 + self.num_prompt_tokens:]
-
-        x = torch.cat([prefix, layer_prompt, suffix], dim=0)
+        n = self.num_prompt_tokens
+        start = self._prompt_start(x.size(0) if prompt_cursor else x.size(0) + n)
+        end = start + n if prompt_cursor else start
+        if prompt_cursor and self.carry_prompts:
+            # Unit residual. Keep the previous output in the autograd graph.
+            layer_prompt = layer_prompt + x[start:end]
+        x = torch.cat([x[:start], layer_prompt, x[end:]], dim=0)
         return x, prompt_cursor + 1
 
     def forward(self, inputs, cap_bias=None):
@@ -201,7 +222,9 @@ class ResidualAttentionBlock(nn.Module):
 
         x, prompt_tokens, prompt_cursor = inputs
         if len(prompt_tokens) > 0:
-            x, prompt_cursor = self._insert_prompt_tokens(x, prompt_tokens, prompt_cursor)
+            x, prompt_cursor = self._insert_prompt_tokens(x, prompt_tokens, prompt_cursor, cap_bias)
+            if self.cap_mode == "pre_attention":
+                cap_bias = None
 
         local_mask = None
         if self.text_layer and len(self.prompt_layers) > 0 and self.layer >= min(self.prompt_layers):

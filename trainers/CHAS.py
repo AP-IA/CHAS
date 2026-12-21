@@ -78,6 +78,7 @@ def load_clip_to_cpu(cfg, model_name="CLIP"):
 
     design_details = {
         "model": model_name,
+        "cap_mode": trainer_cfg.CAP_MODE,
         "prompt_layers": trainer_cfg.REP_LAYERS,
         "num_prompt_tokens": trainer_cfg.N_REP_TOKENS,
         "bridge_dim": trainer_cfg.REP_DIM,
@@ -243,6 +244,22 @@ class CHASPromptLearner(nn.Module):
         self.bridge_dim = trainer_cfg.REP_DIM
         self.num_bridge_tokens = getattr(trainer_cfg, "N_SRB_TOKENS", 1)
         self.num_deep_layers = len(self.prompt_layers)
+        self.cap_mode = trainer_cfg.CAP_MODE
+        if self.cap_mode not in {"conditional", "none", "learned", "legacy", "pre_attention"}:
+            raise ValueError(f"Unknown CAP_MODE: {self.cap_mode}")
+
+        depth = len(clip_model.transformer.resblocks)
+        if len(clip_model.visual.transformer.resblocks) != depth:
+            raise ValueError("CHAS requires matching text and vision depths")
+        if (not self.prompt_layers or self.prompt_layers != sorted(set(self.prompt_layers))
+                or self.prompt_layers[0] < 1 or self.prompt_layers[-1] > depth):
+            raise ValueError(f"REP_LAYERS must be increasing, unique and in [1, {depth}]")
+        # A prompt-only bias needs a subsequent block to reach CLS or EOT.
+        self.num_bias_layers = self.num_deep_layers
+        if self.cap_mode in {"conditional", "learned", "none"} and self.prompt_layers[-1] == depth:
+            self.num_bias_layers -= 1
+        if not self.num_bias_layers and self.cap_mode != "none":
+            raise ValueError("CAP needs a prompt layer before the final block")
 
         template = CUSTOM_TEMPLATES[cfg.DATASET.NAME]
         tokenized = [clip.tokenize(template.format(name.replace("_", " "))) for name in classnames]
@@ -263,15 +280,24 @@ class CHASPromptLearner(nn.Module):
             for prompt in prompt_bank:
                 nn.init.normal_(prompt, std=0.02)
 
+        if self.cap_mode == "none":
+            return
+        if self.cap_mode == "learned":
+            shape = (self.num_bias_layers, self.num_prompt_tokens, self.num_prompt_tokens)
+            self.text_bias = nn.Parameter(torch.zeros(shape))
+            self.visual_bias = nn.Parameter(torch.zeros(shape))
+            self.max_scale = trainer_cfg.CAP_MAX_SCALE
+            return
+
         self.shared_bridge_state = nn.Parameter(
             torch.randn(self.num_bridge_tokens, self.bridge_dim) * 0.02
         )
 
         self.text_state_reader = SharedRepresentationReader(self.bridge_dim, self.text_dim)
         self.visual_state_reader = SharedRepresentationReader(self.bridge_dim, self.visual_dim)
-        self.fusion_logits = nn.Parameter(torch.zeros(self.num_deep_layers))
-        self.retention_logits = nn.Parameter(torch.zeros(self.num_deep_layers))
-        self.bridge_norms = nn.ModuleList([nn.LayerNorm(self.bridge_dim) for _ in self.prompt_layers])
+        self.fusion_logits = nn.Parameter(torch.zeros(self.num_bias_layers))
+        self.retention_logits = nn.Parameter(torch.zeros(self.num_bias_layers))
+        self.bridge_norms = nn.ModuleList([nn.LayerNorm(self.bridge_dim) for _ in range(self.num_bias_layers)])
 
         cap_max_scale = getattr(trainer_cfg, "CAP_MAX_SCALE", 0.5)
         self.text_cap = ConditionalAttentionPrior(
@@ -280,6 +306,7 @@ class CHASPromptLearner(nn.Module):
             self.num_prompt_tokens,
             num_bridge_tokens=self.num_bridge_tokens,
             max_scale=cap_max_scale,
+            bottleneck_dim=trainer_cfg.BOTTLENECK_DIM,
         )
         self.visual_cap = ConditionalAttentionPrior(
             self.visual_dim,
@@ -287,10 +314,11 @@ class CHASPromptLearner(nn.Module):
             self.num_prompt_tokens,
             num_bridge_tokens=self.num_bridge_tokens,
             max_scale=cap_max_scale,
+            bottleneck_dim=trainer_cfg.BOTTLENECK_DIM,
         )
 
     def forward(self):
-        shared_state = self.shared_bridge_state
+        shared_state = getattr(self, "shared_bridge_state", None)
         text_prompts_per_layer = []
         visual_prompts_per_layer = []
         text_cap_biases = []
@@ -302,6 +330,15 @@ class CHASPromptLearner(nn.Module):
 
             text_prompts_per_layer.append(text_prompts.type(self.dtype))
             visual_prompts_per_layer.append(visual_prompts.type(self.dtype))
+
+            if self.cap_mode == "none" or layer_idx >= self.num_bias_layers:
+                text_cap_biases.append(None)
+                visual_cap_biases.append(None)
+                continue
+            if self.cap_mode == "learned":
+                text_cap_biases.append(self.max_scale * self.text_bias[layer_idx].tanh())
+                visual_cap_biases.append(self.max_scale * self.visual_bias[layer_idx].tanh())
+                continue
 
             text_state = self.text_state_reader(shared_state, text_prompts)
             visual_state = self.visual_state_reader(shared_state, visual_prompts)
@@ -342,6 +379,7 @@ class CHASCLIP(nn.Module):
 
     def forward(self, image):
         if self.prompt_learner.training:
+            self.cached_text_features = None
             text_prompts, visual_prompts, text_cap_biases, visual_cap_biases = self.prompt_learner()
             text_features = self.text_encoder(
                 self.prompt_embeddings,
@@ -464,7 +502,7 @@ class CHAS(TrainerX):
         self.register_model("CHAS", self.model, self.optim, self.sched)
         self.scaler = GradScaler() if trainer_cfg.PREC == "amp" else None
 
-        if hasattr(torch, 'compile'):
+        if trainer_cfg.COMPILE and hasattr(torch, 'compile'):
             self.model = torch.compile(self.model, mode="default")
             self.frozen_image_encoder = torch.compile(self.frozen_image_encoder, mode="default")
 
@@ -613,4 +651,10 @@ class CHAS(TrainerX):
             state_dict = {k: v for k, v in state_dict.items() if "prompt_embeddings" not in k}
 
             print(f'Loading weights to {name} from "{model_path}" (epoch = {epoch})')
+            learner = self._models[name].prompt_learner
+            saved = {k for k in state_dict if k.startswith("prompt_learner.")}
+            expected = {"prompt_learner." + k for k in learner.state_dict()}
+            if expected != saved:
+                raise ValueError("Checkpoint prompt parameters do not match this CAP_MODE/config")
             self._models[name].load_state_dict(state_dict, strict=False)
+            self._models[name].cached_text_features = None
