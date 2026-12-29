@@ -35,7 +35,7 @@ class OxfordFlowers(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -68,7 +68,7 @@ class OxfordFlowers(DatasetBase):
         def _collate(ims, y, c):
             items = []
             for im in ims:
-                item = Datum(impath=im, label=y - 1, classname=c)  # convert to 0-based label
+                item = Datum(impath=im, label=y - 1, classname=c)
                 items.append(item)
             return items
 

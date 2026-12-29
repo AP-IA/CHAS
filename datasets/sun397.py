@@ -27,7 +27,7 @@ class SUN397(DatasetBase):
             with open(os.path.join(self.dataset_dir, "ClassName.txt"), "r") as f:
                 lines = f.readlines()
                 for line in lines:
-                    line = line.strip()[1:]  # remove /
+                    line = line.strip()[1:]
                     classnames.append(line)
             cname2lab = {c: i for i, c in enumerate(classnames)}
             trainval = self.read_data(cname2lab, "Training_01.txt")
@@ -39,7 +39,7 @@ class SUN397(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -65,13 +65,13 @@ class SUN397(DatasetBase):
         with open(text_file, "r") as f:
             lines = f.readlines()
             for line in lines:
-                imname = line.strip()[1:]  # remove /
+                imname = line.strip()[1:]
                 classname = os.path.dirname(imname)
                 label = cname2lab[classname]
                 impath = os.path.join(self.image_dir, imname)
 
-                names = classname.split("/")[1:]  # remove 1st letter
-                names = names[::-1]  # put words like indoor/outdoor at first
+                names = classname.split("/")[1:]
+                names = names[::-1]
                 classname = " ".join(names)
 
                 item = Datum(impath=impath, label=label, classname=classname)

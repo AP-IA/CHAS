@@ -167,10 +167,11 @@ class ResidualAttentionBlock(nn.Module):
         if cap_bias is not None:
             cap_bias = cap_bias.to(dtype=x.dtype, device=x.device)
             seq_len = x.shape[0]
-            full_bias = torch.zeros(seq_len, seq_len, device=x.device, dtype=x.dtype)
-            start = 1
-            end = 1 + self.num_prompt_tokens
-            full_bias[start:end, start:end] = cap_bias
+            # Preserve the prompt block and let non-prompt queries read its column mean.
+            mean_bias = cap_bias.mean(0, keepdim=True)
+            suffix_len = seq_len - 1 - self.num_prompt_tokens
+            columns = torch.cat([mean_bias, cap_bias, mean_bias.expand(suffix_len, -1)], dim=0)
+            full_bias = torch.nn.functional.pad(columns, (1, suffix_len))
             attn_mask = full_bias if attn_mask is None else attn_mask + full_bias
 
         return self.attn(x, x, x, need_weights=False, attn_mask=attn_mask)[0]

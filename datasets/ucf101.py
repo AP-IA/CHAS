@@ -30,7 +30,7 @@ class UCF101(DatasetBase):
                 lines = f.readlines()
                 for line in lines:
                     label, classname = line.strip().split(" ")
-                    label = int(label) - 1  # conver to 0-based index
+                    label = int(label) - 1
                     cname2lab[classname] = label
 
             trainval = self.read_data(cname2lab, "ucfTrainTestlist/trainlist01.txt")
@@ -42,7 +42,7 @@ class UCF101(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -68,7 +68,7 @@ class UCF101(DatasetBase):
         with open(text_file, "r") as f:
             lines = f.readlines()
             for line in lines:
-                line = line.strip().split(" ")[0]  # trainlist: filename, label
+                line = line.strip().split(" ")[0]
                 action, filename = line.split("/")
                 label = cname2lab[action]
 

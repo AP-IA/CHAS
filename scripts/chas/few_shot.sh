@@ -1,15 +1,14 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -eu
 
-# custom config
-DATA=/path/to/dataset/folder
+DATA="${DATA_ROOT:-./data}"
 TRAINER=CHAS
-SHOTS=16
 
-DATASET=$1
+DATASET="${1:?Provide a dataset name}"
 SEED=1
 for SHOTS in 1 2 4 8 16
 do
-    if [ $DATASET == "imagenet" ]; then
+    if [ "$DATASET" = "imagenet" ]; then
         CFG=vit_b16_imagenet
     else
         CFG=vit_b16_few_shot
@@ -19,7 +18,7 @@ do
             echo "Oops! The results exist at ${DIR} (so skip this job)"
         else
             python train.py \
-            --root ${DATA} \
+            --root "$DATA" \
             --seed ${SEED} \
             --trainer ${TRAINER} \
             --dataset-config-file configs/datasets/${DATASET}.yaml \
@@ -28,5 +27,4 @@ do
             DATASET.NUM_SHOTS ${SHOTS} \
             TASK FS
         fi
-    python3 parse_test_res.py output/few_shot/${DATASET}/shots_${SHOTS}/${TRAINER}/${CFG}/ 
 done

@@ -62,7 +62,7 @@ CUSTOM_TEMPLATES = {
 
 
 def _trainer_cfg(cfg):
-    return cfg.TRAINER.CHAS 
+    return cfg.TRAINER.CHAS
 
 
 def load_clip_to_cpu(cfg, model_name="CLIP"):
@@ -84,7 +84,7 @@ def load_clip_to_cpu(cfg, model_name="CLIP"):
         "num_bridge_tokens": getattr(trainer_cfg, "N_SRB_TOKENS", 1),
         "cap_max_scale": getattr(trainer_cfg, "CAP_MAX_SCALE", 0.5),
         "beta": getattr(trainer_cfg, "BETA", 1.0),
-        # Backward-compatible keys used by older CLIP files.
+
         "rep_tokens_layers": trainer_cfg.REP_LAYERS,
         "n_rep_tokens": trainer_cfg.N_REP_TOKENS,
         "proj_lora_dim": getattr(trainer_cfg, "PROJ_LORA_DIM", 0),
@@ -195,11 +195,14 @@ class ConditionalAttentionPrior(nn.Module):
         prompt_context = torch.cat([prompt_tokens, state_context], dim=-1)
 
         prior_features = self.prior_projector(prompt_context)
-        prior = prior_features.float() @ prior_features.float().T / self.temperature
-        prior = 0.5 * (prior + prior.T)
-
-        bounded_scale = self.max_scale * torch.sigmoid(self.scale_logit)
-        return (bounded_scale * torch.tanh(prior)).to(prompt_tokens.dtype)
+        # Center before tanh so a common state offset cannot saturate every entry.
+        with torch.cuda.amp.autocast(enabled=False):
+            gram = prior_features.float() @ prior_features.float().T / self.temperature
+            centered = gram - gram.mean()
+            scaled = centered * torch.rsqrt(0.01 + centered.square().mean())
+            bounded_scale = self.max_scale * torch.sigmoid(self.scale_logit)
+            bias = bounded_scale * torch.tanh(scaled)
+        return bias.to(prompt_tokens.dtype)
 
 
 class SharedRepresentationReader(nn.Module):
@@ -484,7 +487,7 @@ class CHAS(TrainerX):
     def forward_backward(self, batch):
         image, label = self.parse_batch_train(batch)
         trainer_cfg = _trainer_cfg(self.cfg)
-        
+
         model_ref = self.model
 
         with autocast(enabled=(trainer_cfg.PREC == "amp")):
@@ -558,7 +561,7 @@ class CHAS(TrainerX):
         print(f"Evaluate on the *{split}* set")
 
         test_classnames = self.dm.dataset.classnames
-        
+
         model = self.model
         model.update_prompts(test_classnames)
         self.update_zero_shot_features(test_classnames)

@@ -35,7 +35,7 @@ class StanfordCars(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -63,7 +63,7 @@ class StanfordCars(DatasetBase):
             imname = anno_file[i]["fname"][0]
             impath = os.path.join(self.dataset_dir, image_dir, imname)
             label = anno_file[i]["class"][0, 0]
-            label = int(label) - 1  # convert to 0-based index
+            label = int(label) - 1
             classname = meta_file[label][0]
             names = classname.split(" ")
             year = names.pop(-1)

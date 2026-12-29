@@ -34,7 +34,7 @@ class OxfordPets(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -67,7 +67,7 @@ class OxfordPets(DatasetBase):
                 breed = breed.lower()
                 imname += ".jpg"
                 impath = os.path.join(self.image_dir, imname)
-                label = int(label) - 1  # convert to 0-based index
+                label = int(label) - 1
                 item = Datum(impath=impath, label=label, classname=breed)
                 items.append(item)
 
@@ -136,7 +136,7 @@ class OxfordPets(DatasetBase):
         test = _convert(split["test"])
 
         return train, val, test
-    
+
     @staticmethod
     def subsample_classes(*args, subsample="all"):
         """Divide classes into two groups. The first group
@@ -151,7 +151,7 @@ class OxfordPets(DatasetBase):
 
         if subsample == "all":
             return args
-        
+
         dataset = args[0]
         labels = set()
         for item in dataset:
@@ -159,16 +159,16 @@ class OxfordPets(DatasetBase):
         labels = list(labels)
         labels.sort()
         n = len(labels)
-        # Divide classes into two halves
+
         m = math.ceil(n / 2)
 
         print(f"SUBSAMPLE {subsample.upper()} CLASSES!")
         if subsample == "base":
-            selected = labels[:m]  # take the first half
+            selected = labels[:m]
         else:
-            selected = labels[m:]  # take the second half
+            selected = labels[m:]
         relabeler = {y: y_new for y_new, y in enumerate(selected)}
-        
+
         output = []
         for dataset in args:
             dataset_new = []
@@ -182,5 +182,5 @@ class OxfordPets(DatasetBase):
                 )
                 dataset_new.append(item_new)
             output.append(dataset_new)
-        
+
         return output

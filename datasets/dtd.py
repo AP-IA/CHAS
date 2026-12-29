@@ -31,7 +31,7 @@ class DescribableTextures(DatasetBase):
         if num_shots >= 1:
             seed = cfg.SEED
             preprocessed = os.path.join(self.split_fewshot_dir, f"shot_{num_shots}-seed_{seed}.pkl")
-            
+
             if os.path.exists(preprocessed):
                 print(f"Loading preprocessed few-shot data from {preprocessed}")
                 with open(preprocessed, "rb") as file:
@@ -52,13 +52,8 @@ class DescribableTextures(DatasetBase):
 
     @staticmethod
     def read_and_split_data(image_dir, p_trn=0.5, p_val=0.2, ignored=[], new_cnames=None):
-        # The data are supposed to be organized into the following structure
-        # =============
-        # images/
-        #     dog/
-        #     cat/
-        #     horse/
-        # =============
+
+
         categories = listdir_nohidden(image_dir)
         categories = [c for c in categories if c not in ignored]
         categories.sort()
@@ -69,7 +64,7 @@ class DescribableTextures(DatasetBase):
         def _collate(ims, y, c):
             items = []
             for im in ims:
-                item = Datum(impath=im, label=y, classname=c)  # is already 0-based
+                item = Datum(impath=im, label=y, classname=c)
                 items.append(item)
             return items
 

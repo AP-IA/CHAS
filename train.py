@@ -5,7 +5,7 @@ from dassl.config import get_cfg_default
 from dassl.engine import build_trainer
 from trainers.config import get_dataset_specified_config
 from yacs.config import CfgNode as CN
-# custom
+
 import datasets.oxford_pets
 import datasets.oxford_flowers
 import datasets.fgvc_aircraft
@@ -73,38 +73,38 @@ def extend_cfg(cfg):
     cfg.TRAINER.CHAS.REG_WEIGHT = 1.0
     cfg.TRAINER.CHAS.REP_LAYERS = []
     cfg.TRAINER.CHAS.REP_DIM = 512
-    cfg.TRAINER.CHAS.N_REP_TOKENS = 5  # number of representation tokens per layer
-    cfg.TRAINER.CHAS.N_SRB_TOKENS = 1  # Shared Representation Bridge tokens
-    cfg.TRAINER.CHAS.CAP_MAX_SCALE = 0.5  # Conditional Attention Prior max scale
+    cfg.TRAINER.CHAS.N_REP_TOKENS = 5
+    cfg.TRAINER.CHAS.N_SRB_TOKENS = 1
+    cfg.TRAINER.CHAS.CAP_MAX_SCALE = 0.5
     cfg.TRAINER.CHAS.PROJ_LORA_DIM = 64
     cfg.TRAINER.CHAS.RES_LORA_DIM = 4
-    cfg.TRAINER.CHAS.PREC = "fp16"  # fp16, fp32, amp
-    cfg.TRAINER.CHAS.BOTTLENECK_DIM = 32  # CAP module bottleneck dimension
-    cfg.DATASET.SUBSAMPLE_CLASSES = "all"  # all, base or new
-    cfg.TASK = "B2N" # B2N, CD, FS
+    cfg.TRAINER.CHAS.PREC = "fp16"
+    cfg.TRAINER.CHAS.BOTTLENECK_DIM = 32
+    cfg.DATASET.SUBSAMPLE_CLASSES = "all"
+    cfg.TASK = "B2N"
 
 
 def setup_cfg(args):
     cfg = get_cfg_default()
     extend_cfg(cfg)
-    
-    # 1. From the dataset config file
+
+
     if args.dataset_config_file:
         cfg.merge_from_file(args.dataset_config_file)
-    # 2. From the method config file
+
     if args.config_file:
         cfg.merge_from_file(args.config_file)
-    # 3. From input arguments
+
     reset_cfg(cfg, args)
-    # 4. Override dataset specific config
+
     cfg.merge_from_list(get_dataset_specified_config(
-        dataset=cfg.DATASET.NAME, 
-        trainer=cfg.TRAINER.NAME, 
+        dataset=cfg.DATASET.NAME,
+        trainer=cfg.TRAINER.NAME,
         task=args.opts[args.opts.index('TASK') + 1] if 'TASK' in args.opts else cfg.TASK
     ))
-    # 5. From optional input arguments
+
     cfg.merge_from_list(args.opts)
-    
+
     cfg.freeze()
     return cfg
 
@@ -115,21 +115,21 @@ def main(args):
         print("Setting fixed seed: {}".format(cfg.SEED))
         set_random_seed(cfg.SEED)
     setup_logger(cfg.OUTPUT_DIR)
-    
+
     if torch.cuda.is_available() and cfg.USE_CUDA:
         torch.backends.cudnn.benchmark = True
-    
+
     print_args(args, cfg)
     print("Collecting env info ...")
     print("** System info **\n{}\n".format(collect_env_info()))
-    
+
     trainer = build_trainer(cfg)
-    
+
     if args.eval_only:
         trainer.load_model(args.model_dir, epoch=args.load_epoch)
         trainer.test()
         return
-    
+
     if not args.no_train:
         trainer.train()
 
